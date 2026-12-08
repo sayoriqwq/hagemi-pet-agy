@@ -48,6 +48,8 @@ export const REACTIONS = {
   quota_refilled: { salience: 0.72, cooldownMin: 30, urgent: true, ai: true, react: { state: 'gift', ms: 4200, gesture: 'bounce', burst: ['fish', 'confetti'] } },
   late_night: { salience: 0.5, cooldownMin: 240, ai: true, react: { state: 'yawn', ms: 2600 } },
   long_session: { salience: 0.46, cooldownMin: 120, ai: true, react: { state: 'stretch', ms: 2800 } },
+  remind_sit: { salience: 0.9, cooldownMin: 15, urgent: true, react: { state: 'stretch', ms: 3800, gesture: 'hop' } },
+  remind_drink: { salience: 0.9, cooldownMin: 15, urgent: true, react: { state: 'happy', ms: 3800, gesture: 'nod', burst: 'sparkles' } },
   friday: { salience: 0.46, cooldownMin: 1440, ai: true, react: { gesture: 'hop' } },
   wake: { salience: 0.2, cooldownMin: 20, react: { state: 'yawn', ms: 2400 } },
   idle_ponder: { salience: 0.36, cooldownMin: 25, ai: true, react: { gesture: 'lookAround' } },
@@ -109,6 +111,15 @@ export function festival(date) {
 }
 
 export const isLate = date => date.getHours() >= 1 && date.getHours() < 5;
+export const isQuietHours = date => date.getHours() >= 23 || date.getHours() < 7;
+
+export function dueReminders({ now, sitMin = 0, drinkMin = 0, sitElapsedMs = 0, drinkElapsedMs = 0, busy = false, idleMs = 0, hidden = false }) {
+  if (hidden || busy || idleMs >= 5 * MINUTE || isQuietHours(new Date(now))) return [];
+  const due = [];
+  if (sitMin > 0 && sitElapsedMs >= sitMin * MINUTE) due.push('remind_sit');
+  if (drinkMin > 0 && drinkElapsedMs >= drinkMin * MINUTE) due.push('remind_drink');
+  return due;
+}
 
 export function modelFamily(label = '') {
   const lower = label.toLowerCase();

@@ -108,6 +108,8 @@ private final class OverlayController: NSObject, NSApplicationDelegate, WKNaviga
 
   private var popupOpen = false
   private var needsFocus = false
+  private var petHidden = false
+  private var statusItem: NSStatusItem?
   private var wasMouseInside = false
   private var pointerEvalInFlight = false
   private var lastPressedButtons: Int = 0
@@ -131,6 +133,10 @@ private final class OverlayController: NSObject, NSApplicationDelegate, WKNaviga
     pointerTimer?.invalidate()
     parentTimer?.invalidate()
     stdinSource?.cancel()
+    if let item = statusItem {
+      NSStatusBar.system.removeStatusItem(item)
+      statusItem = nil
+    }
   }
 
   private func setupPanel() {
@@ -329,6 +335,52 @@ private final class OverlayController: NSObject, NSApplicationDelegate, WKNaviga
     webView.evaluateJavaScript(js, completionHandler: nil)
   }
 
+  private func updateHiddenStatusItem(hidden: Bool) {
+    if hidden == petHidden { return }
+    petHidden = hidden
+    if hidden {
+      let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+      if let button = item.button {
+        if let image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "Hagemi Pet") {
+          image.isTemplate = true
+          button.image = image
+        } else {
+          button.title = "🐾"
+        }
+        button.toolTip = "Hagemi Pet (Hidden)"
+      }
+      let menu = NSMenu()
+      let isZh = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+      let showItem = NSMenuItem(title: isZh ? "显示哈基米" : "Show Hagemi", action: #selector(handleStatusShow), keyEquivalent: "")
+      showItem.target = self
+      menu.addItem(showItem)
+      let resetItem = NSMenuItem(title: isZh ? "回到右下角" : "Reset Position", action: #selector(handleStatusReset), keyEquivalent: "")
+      resetItem.target = self
+      menu.addItem(resetItem)
+      menu.addItem(.separator())
+      let settingsItem = NSMenuItem(title: isZh ? "打开设置…" : "Settings…", action: #selector(handleStatusSettings), keyEquivalent: "")
+      settingsItem.target = self
+      menu.addItem(settingsItem)
+      item.menu = menu
+      statusItem = item
+    } else if let item = statusItem {
+      NSStatusBar.system.removeStatusItem(item)
+      statusItem = nil
+    }
+  }
+
+  @objc private func handleStatusShow() {
+    webView.evaluateJavaScript("window.__hagemiPet && window.__hagemiPet.overlayUnhide(false)", completionHandler: nil)
+  }
+
+  @objc private func handleStatusReset() {
+    webView.evaluateJavaScript("window.__hagemiPet && window.__hagemiPet.overlayResetPosition()", completionHandler: nil)
+  }
+
+  @objc private func handleStatusSettings() {
+    webView.evaluateJavaScript("window.__hagemiPet && window.__hagemiPet.overlayUnhide(true)", completionHandler: nil)
+  }
+
   private func applyFocusPolicy(needsFocus next: Bool) {
     if next == needsFocus { return }
     needsFocus = next
@@ -374,12 +426,14 @@ private final class OverlayController: NSObject, NSApplicationDelegate, WKNaviga
         let interactive = (result["interactive"] as? Bool) ?? false
         let popup = (result["popupOpen"] as? Bool) ?? false
         let focus = (result["needsFocus"] as? Bool) ?? false
+        let hidden = (result["hidden"] as? Bool) ?? false
         let shouldIgnore = !interactive
         if self.panel.ignoresMouseEvents != shouldIgnore {
           self.panel.ignoresMouseEvents = shouldIgnore
         }
         self.popupOpen = popup
         self.applyFocusPolicy(needsFocus: focus)
+        self.updateHiddenStatusItem(hidden: hidden)
       }
     }
   }
@@ -391,7 +445,9 @@ private final class OverlayController: NSObject, NSApplicationDelegate, WKNaviga
     if let kind = body["kind"] as? String, kind == "state" {
       popupOpen = (body["popupOpen"] as? Bool) ?? false
       let focus = (body["needsFocus"] as? Bool) ?? false
+      let hidden = (body["hidden"] as? Bool) ?? false
       applyFocusPolicy(needsFocus: focus)
+      updateHiddenStatusItem(hidden: hidden)
     }
   }
 

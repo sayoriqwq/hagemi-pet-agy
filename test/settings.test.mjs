@@ -90,3 +90,23 @@ test('docking is remembered with the position', () => {
   assert.equal(value.position.dock, 'left');
   assert.equal(sanitize({ position: { x: 0, y: 0.5, dock: 'sideways' } }).position.dock, undefined);
 });
+
+test('custom scaling, all-model hover toggle and reminders sanitize and persist cleanly', () => {
+  const value = sanitize({ customSizePx: 999, bubbleScale: 0.2, showAllQuotas: true, reminders: { sitMin: 5, drinkMin: 500 } });
+  assert.equal(value.customSizePx, 500);
+  assert.equal(value.bubbleScale, 0.6);
+  assert.equal(value.showAllQuotas, true);
+  assert.deepEqual(value.reminders, { sitMin: 15, drinkMin: 240 });
+
+  assert.equal(sanitize({ customSizePx: null, reminders: { sitMin: 0, drinkMin: -10 } }).customSizePx, null);
+  assert.deepEqual(sanitize({ reminders: { sitMin: 0, drinkMin: -10 } }).reminders, { sitMin: 0, drinkMin: 0 });
+
+  const file = join(mkdtempSync(join(tmpdir(), 'hagemi-')), 'settings.json');
+  const store = new SettingsStore(file);
+  store.patch({ customSizePx: 260, bubbleScale: 1.25, showAllQuotas: true, reminders: { sitMin: 45, drinkMin: 60 } });
+  const reloaded = new SettingsStore(file);
+  assert.equal(reloaded.value.customSizePx, 260);
+  assert.equal(reloaded.value.bubbleScale, 1.25);
+  assert.equal(reloaded.value.showAllQuotas, true);
+  assert.deepEqual(reloaded.value.reminders, { sitMin: 45, drinkMin: 60 });
+});

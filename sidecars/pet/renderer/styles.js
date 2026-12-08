@@ -6,9 +6,10 @@ HAGEMI.css = `
 .hit:active { cursor: grabbing; }
 
 .bubble {
-  position: fixed; left: 0; top: 0; max-width: 248px; min-width: 40px; padding: 9px 13px 10px;
-  background: #fffdfb; color: #2a1b3d; border: 2px solid #a78bfa; border-radius: 15px;
-  font: 500 13px/1.5 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  position: fixed; left: 0; top: 0; max-width: calc(248px * var(--bubble-scale, 1)); min-width: 40px;
+  padding: calc(9px * var(--bubble-scale, 1)) calc(13px * var(--bubble-scale, 1)) calc(10px * var(--bubble-scale, 1));
+  background: #fffdfb; color: #2a1b3d; border: 2px solid #a78bfa; border-radius: calc(15px * var(--bubble-scale, 1));
+  font: 500 calc(13px * var(--bubble-scale, 1))/1.5 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
   box-shadow: 0 6px 22px rgba(46, 24, 104, 0.28); pointer-events: auto; cursor: pointer;
   opacity: 0; visibility: hidden; transition: opacity 0.16s ease, visibility 0.16s; word-break: break-word; white-space: pre-wrap;
 }
@@ -80,4 +81,28 @@ HAGEMI.css = `
 .update-button:hover:not(:disabled) { background: #e3cefc; }
 .update-button:focus-visible { outline: 2px solid #8b5cf6; outline-offset: 2px; }
 .update-button:disabled { cursor: default; opacity: .7; }
+.range-wrap { display: flex; align-items: center; gap: 6px; width: 176px; }
+.range-input { flex: 1 1 auto; min-width: 72px; accent-color: #8b5cf6; cursor: pointer; }
+.range-val { min-width: 34px; text-align: right; font-size: 11.5px; font-variant-numeric: tabular-nums; color: #5b468c; }
+.range-reset { border: 1px solid #d9cffb; background: #faf8ff; color: #58308e; border-radius: 6px; padding: 2px 6px; font: inherit; font-size: 11px; cursor: pointer; flex: 0 0 auto; }
+.range-reset:hover { background: #ede9fe; }
+.quota-card {
+  position: fixed; left: 0; top: 0; width: 312px; max-height: min(72vh, 520px); overflow: auto; padding: 10px 13px 12px; display: none;
+  background: #fffdfb; color: #2a1b3d; border: 1px solid #c4b5fd; border-radius: 13px; box-shadow: 0 12px 36px rgba(46, 24, 104, 0.34);
+  font: 500 12.5px/1.35 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif; pointer-events: auto;
+}
+.quota-card.show { display: block; }
+.quota-list { display: grid; gap: 6px; margin: 8px 0 10px; }
+.quota-group { margin-top: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; color: #7c5cd6; }
+.quota-group:first-child { margin-top: 0; }
+.quota-row { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 12px; }
+.quota-label { color: #4c3b73; flex: 0 0 auto; }
+.quota-meter { flex: 1 1 56px; min-width: 56px; height: 6px; border-radius: 3px; background: rgba(124, 92, 214, 0.16); overflow: hidden; }
+.quota-fill { display: block; height: 100%; border-radius: 3px; background: #8b5cf6; }
+.quota-fill[data-tone="warn"] { background: #fb923c; }
+.quota-fill[data-tone="bad"] { background: #f43f5e; }
+.quota-value { margin-left: auto; font-variant-numeric: tabular-nums; color: #2a1b3d; }
+.quota-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; border-top: 1px solid #efe9fc; font-size: 11px; color: #6b5b95; }
+.quota-refresh { border: 1px solid #bba0ec; border-radius: 8px; padding: 3px 10px; background: #ede0ff; color: #58308e; font: inherit; font-weight: 700; cursor: pointer; }
+.quota-refresh:hover { background: #e3cefc; }
 `;

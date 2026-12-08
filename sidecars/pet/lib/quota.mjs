@@ -96,6 +96,10 @@ export function quotaRows(buckets, strings, language = 'en', now = Date.now()) {
   return rows;
 }
 
+export function allQuotaRows(buckets, strings, language = 'en', now = Date.now()) {
+  return quotaRows((buckets || []).filter(b => b.remaining != null), strings, language, now);
+}
+
 export function formatDuration(ms, language = 'en') {
   if (ms == null) return '—';
   const minutes = Math.round(ms / 60000);

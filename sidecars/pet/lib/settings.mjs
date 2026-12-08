@@ -5,15 +5,19 @@ import { dirname } from 'node:path';
 export const DEFAULTS = Object.freeze({
   language: 'auto',
   size: 'm',
+  customSizePx: null,
+  bubbleScale: 1,
   animation: 'balanced',
   followCursor: true,
   autoCheckUpdates: true,
   quotaHoverDelayMs: 650,
+  showAllQuotas: false,
   hidden: false,
   hiddenUntil: 0,
   muted: false,
   chattiness: 'normal',
   position: null,
+  reminders: Object.freeze({ sitMin: 0, drinkMin: 0 }),
   quota: Object.freeze({ lowAt: 0.25, criticalAt: 0.1, resetSoonMin: 20 }),
   ai: Object.freeze({
     enabled: true,
@@ -61,21 +65,39 @@ function changedFrom(defaults, value) {
 }
 
 export function sanitize(input = {}, base = DEFAULTS) {
-  const quota = input.quota || {}, ai = input.ai || {};
+  const quota = input.quota || {}, ai = input.ai || {}, reminders = input.reminders || {};
   const position = input.position;
+  const customSize = input.customSizePx === null
+    ? null
+    : (typeof input.customSizePx === 'number' && Number.isFinite(input.customSizePx))
+      ? Math.round(number(input.customSizePx, 90, 500, 225))
+      : base.customSizePx;
+  const reminderMin = (value, fallback) => {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return fallback;
+    if (parsed <= 0) return 0;
+    return Math.round(Math.min(240, Math.max(15, parsed)));
+  };
   return {
     language: oneOf(input.language, ['auto', 'en', 'zhs'], base.language),
     size: oneOf(input.size, ['xs', 's', 'm', 'l', 'xl'], base.size),
+    customSizePx: customSize,
+    bubbleScale: Math.round(number(input.bubbleScale, 0.6, 1.8, base.bubbleScale) * 100) / 100,
     animation: oneOf(input.animation, ['smooth', 'balanced', 'saver'], base.animation),
     followCursor: bool(input.followCursor, base.followCursor),
     autoCheckUpdates: bool(input.autoCheckUpdates, base.autoCheckUpdates),
     quotaHoverDelayMs: Math.round(number(input.quotaHoverDelayMs, 0, 10000, base.quotaHoverDelayMs)),
+    showAllQuotas: bool(input.showAllQuotas, base.showAllQuotas),
     hidden: bool(input.hidden, base.hidden),
     hiddenUntil: number(input.hiddenUntil, 0, 8.64e15, base.hiddenUntil),
     muted: bool(input.muted, base.muted),
     chattiness: oneOf(input.chattiness, ['quiet', 'normal', 'chatty'], base.chattiness),
     position: position === null ? null : position && Number.isFinite(position.x) && Number.isFinite(position.y)
       ? { x: number(position.x, 0, 1, 0.8), y: number(position.y, 0, 1, 0.8), ...(position.dock === 'left' || position.dock === 'right' ? { dock: position.dock } : {}) } : base.position,
+    reminders: {
+      sitMin: reminderMin(reminders.sitMin, base.reminders.sitMin),
+      drinkMin: reminderMin(reminders.drinkMin, base.reminders.drinkMin),
+    },
     quota: {
       lowAt: number(quota.lowAt, 0.01, 0.9, base.quota.lowAt),
       criticalAt: number(quota.criticalAt, 0.005, 0.5, base.quota.criticalAt),
@@ -105,7 +127,13 @@ export class SettingsStore {
   }
 
   patch(change = {}) {
-    const merged = { ...this.value, ...change, quota: { ...this.value.quota, ...change.quota }, ai: { ...this.value.ai, ...change.ai } };
+    const merged = {
+      ...this.value,
+      ...change,
+      reminders: { ...this.value.reminders, ...change.reminders },
+      quota: { ...this.value.quota, ...change.quota },
+      ai: { ...this.value.ai, ...change.ai },
+    };
     this.value = sanitize(merged, this.value);
     this.save();
     return this.value;

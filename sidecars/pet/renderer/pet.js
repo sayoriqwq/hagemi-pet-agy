@@ -36,6 +36,8 @@ HAGEMI.boot = async function boot(send, options = {}) {
   menu.setAttribute('role', 'menu');
   const panel = make('div', 'panel');
   panel.setAttribute('role', 'dialog');
+  const quotaCard = make('div', 'quota-card');
+  quotaCard.setAttribute('role', 'dialog');
 
   let leaving = 0, running = true;
   const rig = HAGEMI.createRig(glCanvas, () => { if (running) { dispose(); send({ type: 'remount' }); } });
@@ -43,10 +45,11 @@ HAGEMI.boot = async function boot(send, options = {}) {
   const fx = HAGEMI.createFx(backCanvas, frontCanvas);
   const animator = HAGEMI.createAnimator(fx);
 
-  let settings = { language: 'en', size: 'm', hidden: false, muted: false, animation: 'balanced', followCursor: true, quotaHoverDelayMs: 650, position: null };
+  let settings = { language: 'en', size: 'm', customSizePx: null, bubbleScale: 1, hidden: false, muted: false, animation: 'balanced', followCursor: true, quotaHoverDelayMs: 650, showAllQuotas: false, reminders: { sitMin: 0, drinkMin: 0 }, position: null };
   let ui = {};
   let updateState = { phase: 'idle' }, updateCard = null;
   let hudRows = [];
+  let quotaPanel = { rows: [], updatedAt: 0 };
   let scale = 0, pixelRatio = 0, screenRatio = 0, spriteW = 0, spriteH = 0;
   let x = 0, y = 0, vx = 0, vy = 0;
   let dragging = null;
@@ -127,7 +130,8 @@ HAGEMI.boot = async function boot(send, options = {}) {
   }
 
   function applySize() {
-    const height = SIZES[settings.size] || SIZES.m;
+    const height = settings.customSizePx || SIZES[settings.size] || SIZES.m;
+    bubble.style.setProperty('--bubble-scale', String(settings.bubbleScale || 1));
     scale = height / STAGE.h;
     screenRatio = window.devicePixelRatio || 1;
     pixelRatio = Math.min(2, screenRatio);
@@ -252,8 +256,62 @@ HAGEMI.boot = async function boot(send, options = {}) {
     hud.style.top = `${top}px`;
   }
   let hoverTimer = 0;
-  function showHud() { if (hudRows.length && !dragging && !menu.classList.contains('show') && !panel.classList.contains('show')) { renderHud(); hud.classList.add('show'); placeHud(); animator.setMood({ showStash: true }); } }
+  function showHud() { if (hudRows.length && !dragging && !menu.classList.contains('show') && !panel.classList.contains('show') && !quotaCard.classList.contains('show')) { renderHud(); hud.classList.add('show'); placeHud(); animator.setMood({ showStash: true }); } }
   function hideHud() { hud.classList.remove('show'); animator.setMood({ showStash: false }); }
+
+  function renderQuotaCard() {
+    quotaCard.replaceChildren();
+    const head = make('div', 'panel-head', quotaCard);
+    make('b', '', head).textContent = ui.quota_overview_title || 'All model quotas';
+    const close = make('button', 'panel-close', head);
+    close.type = 'button';
+    close.setAttribute('aria-label', ui.close || 'Close');
+    close.textContent = '×';
+    close.addEventListener('click', closeQuotaCard);
+    const list = make('div', 'quota-list', quotaCard);
+    if (!quotaPanel.rows.length) {
+      make('div', 'panel-note', list).textContent = ui.quota_empty_note || 'No quota data available yet.';
+    } else {
+      for (const row of quotaPanel.rows) {
+        if (row.level == null) {
+          make('div', 'quota-group', list).textContent = row.label;
+          continue;
+        }
+        const line = make('div', 'quota-row', list);
+        make('span', 'quota-label', line).textContent = row.label;
+        const meter = make('span', 'quota-meter', line);
+        const fillEl = make('span', 'quota-fill', meter);
+        fillEl.style.width = `${Math.round(row.level * 100)}%`;
+        fillEl.dataset.tone = row.level < 0.1 ? 'bad' : row.level < 0.25 ? 'warn' : 'ok';
+        make('span', 'quota-value', line).textContent = row.value;
+      }
+    }
+    const foot = make('div', 'quota-foot', quotaCard);
+    const stamp = quotaPanel.updatedAt
+      ? new Date(quotaPanel.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : '';
+    make('span', '', foot).textContent = stamp ? (ui.quota_updated_at || 'Updated {time}').replace('{time}', stamp) : '';
+    const refresh = make('button', 'quota-refresh', foot);
+    refresh.type = 'button';
+    refresh.textContent = ui.quota_refresh || 'Refresh';
+    refresh.addEventListener('click', () => send({ type: 'quota_refresh' }));
+  }
+  function openQuotaCard() {
+    clearTimeout(hoverTimer);
+    hideHud();
+    closeMenu();
+    closePanel();
+    renderQuotaCard();
+    quotaCard.classList.add('show');
+    overlayHovering = false;
+    const width = quotaCard.offsetWidth, height = quotaCard.offsetHeight;
+    const left = x + spriteW * 0.5 + width + 10 < viewW() ? x + spriteW * 0.5 : Math.max(8, x - spriteW * 0.5 - width);
+    quotaCard.style.left = `${Math.round(clamp(left, 8, viewW() - width - 8))}px`;
+    quotaCard.style.top = `${Math.round(clamp(y - height / 2, 8, Math.max(8, viewH() - height - 8)))}px`;
+    notifyOverlayState();
+    send({ type: 'quota_refresh' });
+  }
+  function closeQuotaCard() { if (!quotaCard.classList.contains('show')) return; quotaCard.classList.remove('show'); notifyOverlayState(); }
 
   function openMenu(px, py) {
     // The status panel would open behind the menu once the hover delay ran out.
@@ -275,12 +333,14 @@ HAGEMI.boot = async function boot(send, options = {}) {
     item(ui.language_zhs || '简体中文', () => patch({ language: 'zhs' }), settings.language === 'zhs');
     item(ui.language_auto || 'Follow app language', () => patch({ language: 'auto' }), settings.language === 'auto');
     divider();
-    for (const [key, label] of [['s', ui.size_s || 'Small'], ['m', ui.size_m || 'Medium'], ['l', ui.size_l || 'Large']]) item(label, () => patch({ size: key }), settings.size === key);
+    for (const [key, label] of [['s', ui.size_s || 'Small'], ['m', ui.size_m || 'Medium'], ['l', ui.size_l || 'Large']]) item(label, () => patch({ size: key, customSizePx: null }), !settings.customSizePx && settings.size === key);
     divider();
     item(ui.mute || 'Mute comments', () => patch({ muted: !settings.muted }), settings.muted);
     item(ui.ai || 'AI comments', () => patch({ ai: { enabled: !settings.ai?.enabled } }), settings.ai?.enabled);
+    item(ui.quota_overview_menu || 'All model quotas…', () => openQuotaCard());
     item(ui.settings || 'Settings…', () => openPanel());
     item((updateState.phase === 'available' ? ui.update_available_menu : ui.update_menu) || '🐾 Check for updates…', () => { openPanel(); if (updateState.phase === 'idle') send({ type: 'update_check' }); });
+    item(ui.reset_position || 'Reset position', () => overlayResetPosition());
     item(ui.hide || 'Hide for 1 hour', () => patch({ hiddenUntil: Date.now() + 3600000 }));
     menu.classList.add('show');
     overlayHovering = false;
@@ -292,11 +352,12 @@ HAGEMI.boot = async function boot(send, options = {}) {
   function closeMenu() { if (!menu.classList.contains('show')) return; menu.classList.remove('show'); notifyOverlayState(); }
   // A closed shadow root hides its insides from the window, so clicks are told apart in two places:
   // the window only sees clicks elsewhere in the app, and the root sees which of her parts was hit.
-  listen(window, 'pointerdown', event => { if (!event.composedPath().includes(host)) { closeMenu(); closePanel(); } }, { capture: true });
+  listen(window, 'pointerdown', event => { if (!event.composedPath().includes(host)) { closeMenu(); closePanel(); closeQuotaCard(); } }, { capture: true });
   listen(root, 'pointerdown', event => {
     const path = event.composedPath();
     if (!path.includes(menu)) closeMenu();
     if (!path.includes(panel) && !path.includes(menu)) closePanel();
+    if (!path.includes(quotaCard) && !path.includes(menu)) closeQuotaCard();
   }, { capture: true });
 
   // Settings live on the pet: the app offers plugins no way to open a pane on demand.
@@ -323,6 +384,7 @@ HAGEMI.boot = async function boot(send, options = {}) {
     button.addEventListener('click', () => send({ type: install ? 'update_install' : 'update_check' }));
   }
   function openPanel() {
+    closeQuotaCard();
     panel.replaceChildren();
     const s = settings, ai = settings.ai || {};
     const head = make('div', 'panel-head', panel);
@@ -368,15 +430,69 @@ HAGEMI.boot = async function boot(send, options = {}) {
       control.addEventListener('change', () => onChange(Number(control.value)));
       return control;
     };
+    const slider = (value, min, max, step, format, onInput, onCommit, onReset) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'range-wrap';
+      const input = document.createElement('input');
+      input.className = 'range-input';
+      input.type = 'range';
+      input.min = min;
+      input.max = max;
+      input.step = step;
+      input.value = value;
+      const val = document.createElement('span');
+      val.className = 'range-val';
+      val.textContent = format(value);
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'range-reset';
+      reset.textContent = ui.resetDefault || 'Default';
+      input.addEventListener('input', () => {
+        const next = Number(input.value);
+        val.textContent = format(next);
+        onInput(next);
+      });
+      input.addEventListener('change', () => onCommit(Number(input.value)));
+      reset.addEventListener('click', () => {
+        const def = onReset();
+        input.value = def;
+        val.textContent = format(def);
+      });
+      wrap.append(input, val, reset);
+      return wrap;
+    };
     section(ui.section_pet || 'Pet');
     field(ui.language || 'Language', select(s.language, [['auto', ui.language_auto], ['en', ui.language_en], ['zhs', ui.language_zhs]], value => patch({ language: value })));
-    field(ui.size || 'Size', select(s.size, [['xs', ui.size_xs], ['s', ui.size_s], ['m', ui.size_m], ['l', ui.size_l], ['xl', ui.size_xl]], value => patch({ size: value })));
+    const currentSizePx = s.customSizePx || SIZES[s.size] || SIZES.m;
+    field(ui.petSize || 'Pet size', slider(
+      currentSizePx, 90, 500, 5, v => `${Math.round((v / SIZES.m) * 100)}%`,
+      v => { settings = { ...settings, customSizePx: v }; applySize(); },
+      v => patch({ customSizePx: v }),
+      () => { patch({ size: 'm', customSizePx: null }); return SIZES.m; },
+    ));
+    const currentBubblePct = Math.round((s.bubbleScale || 1) * 100);
+    field(ui.bubbleScale || 'Bubble size', slider(
+      currentBubblePct, 60, 180, 5, v => `${v}%`,
+      v => { settings = { ...settings, bubbleScale: v / 100 }; applySize(); if (speech) placeBubble(); },
+      v => patch({ bubbleScale: v / 100 }),
+      () => { patch({ bubbleScale: 1 }); if (speech) placeBubble(); return 100; },
+    ));
     field(ui.animation || 'Animation', select(s.animation, [['smooth', ui.animation_smooth], ['balanced', ui.animation_balanced], ['saver', ui.animation_saver]], value => patch({ animation: value })));
     field(ui.chattiness || 'Chattiness', select(s.chattiness, [['quiet', ui.chattiness_quiet], ['normal', ui.chattiness_normal], ['chatty', ui.chattiness_chatty]], value => patch({ chattiness: value })));
     field(ui.followCursor || 'Watch the cursor', check(s.followCursor, value => patch({ followCursor: value })));
     field(ui.autoCheckUpdates, check(s.autoCheckUpdates, value => patch({ autoCheckUpdates: value })));
     field(ui.quotaHoverDelayMs || 'Quota hover delay (ms, 0 = instant)', number(s.quotaHoverDelayMs, 0, 10000, value => patch({ quotaHoverDelayMs: value })));
+    field(ui.showAllQuotas || 'Show all models on hover', check(s.showAllQuotas, value => patch({ showAllQuotas: value })));
     field(ui.mute || 'Mute comments', check(s.muted, value => patch({ muted: value })));
+    section(ui.section_reminders || 'Reminders');
+    const rem = s.reminders || {};
+    const reminderOptions = [0, 30, 45, 60, 90, 120].map(m => [
+      String(m),
+      m === 0 ? (ui.reminder_off || 'Off') : (ui.reminder_every_min || 'Every {min} min').replace('{min}', String(m)),
+    ]);
+    field(ui.reminder_sit || 'Stretch reminder', select(String(rem.sitMin || 0), reminderOptions, value => patch({ reminders: { sitMin: Number(value) } })));
+    field(ui.reminder_drink || 'Water reminder', select(String(rem.drinkMin || 0), reminderOptions, value => patch({ reminders: { drinkMin: Number(value) } })));
+    make('div', 'panel-note', panel).textContent = ui.reminder_quiet_note || '';
     section(ui.section_ai || 'AI comments');
     field(ui.ai_enabled || 'Use AI', check(ai.enabled, value => patch({ ai: { enabled: value } })));
     const choices = [...new Set([ai.model, ...modelChoices])].filter(Boolean).map(label => [label, label]);
@@ -422,15 +538,26 @@ HAGEMI.boot = async function boot(send, options = {}) {
   for (const type of ['keydown', 'keyup', 'keypress']) listen(panel, type, event => { event.stopPropagation(); if (event.key === 'Escape') closePanel(); });
 
   function patch(change) {
-    settings = { ...settings, ...change, ai: { ...settings.ai, ...change.ai } };
+    settings = {
+      ...settings,
+      ...change,
+      reminders: { ...settings.reminders, ...change.reminders },
+      ai: { ...settings.ai, ...change.ai },
+    };
     applyVisibility();
     applySize();
     send({ type: 'settings', patch: change });
   }
+  const isHiddenNow = () => !!(settings.hidden || (settings.hiddenUntil && Date.now() < settings.hiddenUntil));
+  let lastNotifiedHidden = null;
   function applyVisibility() {
-    const hidden = settings.hidden || (settings.hiddenUntil && Date.now() < settings.hiddenUntil);
+    const hidden = isHiddenNow();
     stage.style.display = hidden ? 'none' : 'block';
-    if (hidden) { closeBubble(); hideHud(); }
+    if (hidden) { closeBubble(); hideHud(); closeMenu(); closeQuotaCard(); }
+    if (hidden !== lastNotifiedHidden) {
+      lastNotifiedHidden = hidden;
+      notifyOverlayState();
+    }
   }
 
   // ---- Touch: pokes, pats, shakes, a short temper -----------------------------------------
@@ -546,6 +673,18 @@ HAGEMI.boot = async function boot(send, options = {}) {
   };
   listen(hit, 'pointerup', endDrag);
   listen(hit, 'pointercancel', endDrag);
+  let wheelSaveTimer = 0;
+  listen(hit, 'wheel', event => {
+    if (!(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault();
+    const base = settings.customSizePx || SIZES[settings.size] || SIZES.m;
+    const next = Math.round(clamp(base + (event.deltaY < 0 ? 14 : -14), 90, 500));
+    if (next === base) return;
+    settings = { ...settings, customSizePx: next };
+    applySize();
+    clearTimeout(wheelSaveTimer);
+    wheelSaveTimer = setTimeout(() => send({ type: 'settings', patch: { customSizePx: next } }), 250);
+  }, { passive: false });
   listen(hit, 'contextmenu', event => { event.preventDefault(); openMenu(event.clientX, event.clientY); });
   listen(hit, 'pointerenter', () => {
     if (options.overlay) return;
@@ -582,8 +721,9 @@ HAGEMI.boot = async function boot(send, options = {}) {
     send({
       type: 'overlay',
       kind: 'state',
-      popupOpen: menu.classList.contains('show') || panel.classList.contains('show'),
+      popupOpen: menu.classList.contains('show') || panel.classList.contains('show') || quotaCard.classList.contains('show'),
       needsFocus: panel.classList.contains('show'),
+      hidden: isHiddenNow(),
     });
   }
   function pointInRect(el, cx, cy) {
@@ -602,14 +742,14 @@ HAGEMI.boot = async function boot(send, options = {}) {
       }
       updateHitTest({ clientX: cx, clientY: cy });
     }
-    const overPopup = inside && (pointInRect(menu, cx, cy) || pointInRect(panel, cx, cy) || pointInRect(bubble, cx, cy));
+    const overPopup = inside && (pointInRect(menu, cx, cy) || pointInRect(panel, cx, cy) || pointInRect(quotaCard, cx, cy) || pointInRect(bubble, cx, cy));
     let overPet = false;
     if (inside && stage.style.display !== 'none' && current) {
       const originX = x - (STAGE.w / 2) * scale, originY = y - (STAGE.h / 2) * scale;
       overPet = rig.opaqueAt(current, (cx - originX) / scale, (cy - originY) / scale);
     }
     if (options.overlay) {
-      const wantHover = overPet && !dragging && !menu.classList.contains('show') && !panel.classList.contains('show');
+      const wantHover = overPet && !dragging && !menu.classList.contains('show') && !panel.classList.contains('show') && !quotaCard.classList.contains('show');
       if (wantHover && !overlayHovering) {
         overlayHovering = true;
         clearTimeout(hoverTimer);
@@ -623,13 +763,26 @@ HAGEMI.boot = async function boot(send, options = {}) {
     }
     return {
       interactive: !!(dragging || overPopup || overPet),
-      popupOpen: menu.classList.contains('show') || panel.classList.contains('show'),
+      popupOpen: menu.classList.contains('show') || panel.classList.contains('show') || quotaCard.classList.contains('show'),
       needsFocus: panel.classList.contains('show'),
+      hidden: isHiddenNow(),
     };
   }
   function overlayDismiss() {
     closeMenu();
     closePanel();
+    closeQuotaCard();
+  }
+  function overlayUnhide(openSettings = false) {
+    patch({ hidden: false, hiddenUntil: 0 });
+    if (openSettings) openPanel();
+  }
+  function overlayResetPosition() {
+    docked = null;
+    anchor = null;
+    vx = vy = 0;
+    patch({ hidden: false, hiddenUntil: 0, position: null });
+    settle();
   }
   function overlayPresence(next) {
     overlayVisible = !!next?.visible;
@@ -777,6 +930,7 @@ HAGEMI.boot = async function boot(send, options = {}) {
     cancelAnimationFrame(raf);
     clearInterval(presenceTimer);
     clearTimeout(hoverTimer);
+    clearTimeout(wheelSaveTimer);
     abort.abort();
     rig.destroy();
     fx.clear();
@@ -796,9 +950,14 @@ HAGEMI.boot = async function boot(send, options = {}) {
       case 'settings':
         settings = { ...settings, ...message.settings };
         ui = message.ui || ui;
-        if (panel.classList.contains('show')) { const scroll = panel.scrollTop; openPanel(); panel.scrollTop = scroll; }
+        if (panel.classList.contains('show') && message.languageChanged !== false) { const scroll = panel.scrollTop; openPanel(); panel.scrollTop = scroll; }
+        if (quotaCard.classList.contains('show')) renderQuotaCard();
         applySize();
         applyVisibility();
+        break;
+      case 'quota_panel':
+        quotaPanel = { rows: message.rows || [], updatedAt: message.updatedAt || 0 };
+        if (quotaCard.classList.contains('show')) renderQuotaCard();
         break;
       case 'art':
         receiveArt(message.name, message.data);
@@ -847,5 +1006,5 @@ HAGEMI.boot = async function boot(send, options = {}) {
   raf = requestAnimationFrame(frame);
   presence();
   send({ type: 'ready' });
-  return { receive, dispose, animator, overlayPointer, overlayDismiss, overlayPresence, get position() { return { x, y }; } };
+  return { receive, dispose, animator, overlayPointer, overlayDismiss, overlayPresence, overlayUnhide, overlayResetPosition, get position() { return { x, y }; } };
 };

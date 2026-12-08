@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ambientTriggers, chooseState, classifyTurnEnd, festival, isLate, modelFamily, REACTIONS, timeOfDay } from '../sidecars/pet/lib/director.mjs';
+import { ambientTriggers, chooseState, classifyTurnEnd, dueReminders, festival, isLate, isQuietHours, modelFamily, REACTIONS, timeOfDay } from '../sidecars/pet/lib/director.mjs';
 
 const facts = extra => ({ running: 0, subagents: 0, category: null, idleMs: 0, quietMs: 0, ...extra });
 const ok = { mood: 'ok' };
@@ -79,6 +79,23 @@ test('ambient nudges', () => {
   assert.ok(ambientTriggers({ now: noon, active: true, activeSinceMs: 3 * 3600000, lastRemarkAgoMs: 0, idleMs: 0 }).includes('long_session'));
   assert.ok(ambientTriggers({ now: noon, active: false, activeSinceMs: 0, lastRemarkAgoMs: 30 * 60000, idleMs: 0 }).includes('idle_ponder'));
   assert.deepEqual(ambientTriggers({ now: noon, active: false, activeSinceMs: 0, lastRemarkAgoMs: 40 * 60000, idleMs: 20 * 60000 }), [], 'nobody home, nothing to say');
+});
+
+test('reminders respect intervals, busy state, idle away and quiet hours', () => {
+  const day = new Date(2026, 10, 3, 14, 0).getTime();
+  const night = new Date(2026, 10, 3, 23, 30).getTime();
+  assert.equal(isQuietHours(new Date(day)), false);
+  assert.equal(isQuietHours(new Date(night)), true);
+  assert.equal(isQuietHours(new Date(2026, 10, 3, 6, 59)), true);
+  assert.equal(isQuietHours(new Date(2026, 10, 3, 7, 0)), false);
+
+  const base = { now: day, sitMin: 45, drinkMin: 60, sitElapsedMs: 50 * 60000, drinkElapsedMs: 65 * 60000, busy: false, idleMs: 0, hidden: false };
+  assert.deepEqual(dueReminders(base), ['remind_sit', 'remind_drink']);
+  assert.deepEqual(dueReminders({ ...base, busy: true }), []);
+  assert.deepEqual(dueReminders({ ...base, hidden: true }), []);
+  assert.deepEqual(dueReminders({ ...base, idleMs: 6 * 60000 }), []);
+  assert.deepEqual(dueReminders({ ...base, now: night }), []);
+  assert.deepEqual(dueReminders({ ...base, sitMin: 0, drinkMin: 0 }), []);
 });
 
 test('every reaction names a real salience', () => {

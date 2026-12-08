@@ -6,14 +6,14 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Brain, Budget, ModelResolver } from './lib/brain.mjs';
 import { RendererBridge } from './lib/cdp.mjs';
-import { ambientTriggers, chooseState, classifyTurnEnd, festival, isLate, modelFamily, REACTIONS, timeOfDay } from './lib/director.mjs';
+import { ambientTriggers, chooseState, classifyTurnEnd, dueReminders, festival, isLate, modelFamily, REACTIONS, timeOfDay } from './lib/director.mjs';
 import { DisplayCoordinator } from './lib/display.mjs';
 import { fill, resolveLanguage, UI } from './lib/lines.mjs';
 import { LanguageServer } from './lib/ls-client.mjs';
 import { Monitor } from './lib/monitor.mjs';
 import { OverlayBridge } from './lib/overlay-bridge.mjs';
 import { OverlayHost } from './lib/overlay-host.mjs';
-import { formatDuration, isResetSoon, levelForModel, parseQuota, quotaEvents, quotaRows, summarize } from './lib/quota.mjs';
+import { allQuotaRows, formatDuration, isResetSoon, levelForModel, parseQuota, quotaEvents, quotaRows, summarize } from './lib/quota.mjs';
 import { readArt } from './lib/renderer-source.mjs';
 import { SettingsStore } from './lib/settings.mjs';
 import { Updater, UPDATE_INTERVAL_MS } from './lib/updater.mjs';
@@ -38,9 +38,11 @@ let appLanguage = 'en';
 let facts = { running: 0, subagents: 0, category: null, idleMs: 0, quietMs: 0, connected: false };
 let quota = { level: null, mood: 'ok', buckets: [], resetInMs: null };
 let allBuckets = [];
+let quotaUpdatedAt = 0;
 let presence = { visible: true, focused: true, idleMs: 0 };
 let selectedModel = null;
 let activeSince = null, lastToolAt = 0;
+let lastSitResetAt = Date.now(), lastDrinkResetAt = Date.now();
 let lastFactsJson = '', lastLoggedState = null, lastState = null;
 
 const language = () => resolveLanguage(settings.value.language, appLanguage);
@@ -83,12 +85,19 @@ const brain = new Brain({
 });
 
 function hudRows() {
-  const strings = ui(), rows = quotaRows(quota.buckets, strings, language());
+  const strings = ui();
+  const rows = settings.value.showAllQuotas && allBuckets.length
+    ? allQuotaRows(allBuckets, strings, language())
+    : quotaRows(quota.buckets, strings, language());
   rows.push({ label: strings.hud_agents, value: facts.subagents ? fill(strings.hud_subagents, facts) : facts.running ? fill(strings.hud_running, facts) : strings.hud_idle });
   const usage = budget.usage;
   if (settings.value.ai.enabled) rows.push({ label: strings.hud_comments, value: `${usage.calls}/${settings.value.ai.maxPerDay} · ~${usage.tokens}` });
   if (!facts.connected) rows.push({ label: 'Antigravity', value: strings.hud_unavailable });
   return rows;
+}
+
+function quotaPanelPayload() {
+  return { t: 'quota_panel', rows: allQuotaRows(allBuckets, ui(), language()), updatedAt: quotaUpdatedAt };
 }
 
 function publishFacts(force = false) {
@@ -201,6 +210,7 @@ async function pollQuota() {
     const response = await ls.call('RetrieveUserQuotaSummary');
     const now = Date.now();
     allBuckets = parseQuota(response, now);
+    quotaUpdatedAt = now;
     const next = summarize(allBuckets, selectedModel?.label || 'gemini', quotaOptions(), now);
     for (const event of quotaEvents(quota, next, quotaOptions())) {
       if (event.type === 'quota_ok') continue;
@@ -208,6 +218,7 @@ async function pollQuota() {
     }
     quota = next;
     publishFacts();
+    bridge.broadcast(quotaPanelPayload());
   } catch (error) { log(`quota: ${error.message}`); }
 }
 
@@ -238,6 +249,32 @@ function greet() {
   brain.consider('greet', {}, { line: scene }).catch(() => {});
 }
 
+function checkReminders() {
+  const now = Date.now();
+  const hidden = !!(settings.value.hidden || (settings.value.hiddenUntil && now < settings.value.hiddenUntil));
+  const idleMs = Math.min(facts.idleMs || 0, presence.visible ? presence.idleMs : Infinity);
+  if (hidden || !presence.visible || idleMs >= 5 * MINUTE) {
+    lastSitResetAt = now;
+    return;
+  }
+  const { sitMin = 0, drinkMin = 0 } = settings.value.reminders || {};
+  const due = dueReminders({
+    now,
+    sitMin,
+    drinkMin,
+    sitElapsedMs: now - lastSitResetAt,
+    drinkElapsedMs: now - lastDrinkResetAt,
+    busy: facts.running > 0 || facts.subagents > 0,
+    idleMs,
+    hidden,
+  });
+  if (!due.length) return;
+  const trigger = due[0];
+  if (trigger === 'remind_sit') lastSitResetAt = now;
+  if (trigger === 'remind_drink') lastDrinkResetAt = now;
+  act(trigger);
+  brain.consider(trigger, context(), { force: true, line: trigger }).catch(error => log(`reminder failed: ${error.message}`));
+}
 function ambient() {
   for (const trigger of ambientTriggers({
     now: Date.now(), active: facts.running > 0, activeSinceMs: activeSince ? Date.now() - activeSince : 0,
@@ -254,10 +291,14 @@ function onPetMessage(message, session) {
     case 'ready':
       bridge.post(session, { t: 'hello', settings: settings.value, ui: ui() });
       bridge.post(session, { t: 'update', update: updater.state });
+      bridge.post(session, quotaPanelPayload());
       lastFactsJson = '';
       publishFacts(true);
       sendModelChoices(session);
       if (!greeted) { greeted = true; setTimeout(greet, 900); }
+      break;
+    case 'quota_refresh':
+      pollQuota().finally(() => bridge.post(session, quotaPanelPayload()));
       break;
     case 'panelOpened':
       bridge.post(session, { t: 'update', update: updater.state });
@@ -273,9 +314,18 @@ function onPetMessage(message, session) {
       break;
     case 'settings': {
       const before = settings.value.language;
+      const beforeReminders = settings.value.reminders;
       settings.patch(message.patch);
-      if (settings.value.language !== before) bridge.broadcast({ t: 'settings', settings: settings.value, ui: ui() });
-      publishFacts();
+      const now = Date.now();
+      if (settings.value.reminders.sitMin !== beforeReminders.sitMin) lastSitResetAt = now;
+      if (settings.value.reminders.drinkMin !== beforeReminders.drinkMin) lastDrinkResetAt = now;
+      if (settings.value.language !== before) {
+        bridge.broadcast({ t: 'settings', settings: settings.value, ui: ui(), languageChanged: true });
+        bridge.broadcast(quotaPanelPayload());
+      } else {
+        bridge.broadcast({ t: 'settings', settings: settings.value, ui: ui(), languageChanged: false });
+      }
+      publishFacts(true);
       break;
     }
     case 'presence':
@@ -308,7 +358,7 @@ async function sendModelChoices(session) {
   } catch { /* The picker falls back to a free-text field. */ }
 }
 
-const timers = [setInterval(pollQuota, 60000), setInterval(pollModel, 20000), setInterval(ambient, 5 * MINUTE)];
+const timers = [setInterval(pollQuota, 60000), setInterval(pollModel, 20000), setInterval(ambient, 5 * MINUTE), setInterval(checkReminders, MINUTE)];
 const checkUpdates = () => { if (settings.value.autoCheckUpdates) updater.check(); };
 timers.push(setTimeout(checkUpdates, 15000), setInterval(checkUpdates, UPDATE_INTERVAL_MS));
 for (const timer of timers) timer.unref?.();

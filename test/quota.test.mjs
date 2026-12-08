@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bucketsForModel, formatDuration, isResetSoon, levelForModel, moodFor, parseQuota, quotaEvents, quotaRows, summarize } from '../sidecars/pet/lib/quota.mjs';
+import { allQuotaRows, bucketsForModel, formatDuration, isResetSoon, levelForModel, moodFor, parseQuota, quotaEvents, quotaRows, summarize } from '../sidecars/pet/lib/quota.mjs';
 
 const NOW = Date.parse('2026-11-03T08:00:00Z');
 const inMinutes = minutes => new Date(NOW + minutes * 60000).toISOString();
@@ -90,6 +90,14 @@ test('a reset coming up only matters when she is short on fish', () => {
 
 test('first reading is a baseline', () => {
   assert.deepEqual(quotaEvents(null, sum(0.05)), []);
+});
+
+test('allQuotaRows includes every model family and skips missing readings', () => {
+  const strings = { hud_5h: '5h fish', hud_weekly: 'Weekly fish' };
+  const buckets = [...parseQuota(response(), NOW), { id: 'empty', group: 'Broken', window: '5h', remaining: null, resetAt: null }];
+  const rows = allQuotaRows(buckets, strings, 'en', NOW);
+  assert.deepEqual(rows.filter(r => r.level == null).map(r => r.label), ['Gemini Models', 'Claude and GPT models', 'Gemini 4 Argon']);
+  assert.equal(rows.filter(r => r.level != null).length, 4);
 });
 
 test('durations read naturally in both languages', () => {
