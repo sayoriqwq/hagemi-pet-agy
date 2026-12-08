@@ -11,7 +11,7 @@ const FILES = ['util.js', 'styles.js', 'rig.js', 'fx.js', 'behavior.js', 'pet.js
 
 export const BINDING = '__hagemiCall';
 
-export function rendererSource({ standalone = false } = {}) {
+export function rendererSource({ standalone = false, overlay = false } = {}) {
   const rigData = readFileSync(join(ART_DIR, 'rig.json'), 'utf8');
   const body = FILES.map(file => readFileSync(join(RENDERER, file), 'utf8')).join('\n');
   const version = createHash('sha256').update(body + rigData).digest('hex').slice(0, 16);
@@ -23,7 +23,7 @@ export function rendererSource({ standalone = false } = {}) {
     const HAGEMI = { rigData: ${rigData} };
 ${body}
     const send = message => { try { window.${BINDING}(JSON.stringify(message)); } catch {} };
-    window.__hagemiPet = await HAGEMI.boot(send, { standalone: ${standalone} });
+    window.__hagemiPet = await HAGEMI.boot(send, { standalone: ${standalone}, overlay: ${overlay} });
   })().catch(error => { try { window.${BINDING}(JSON.stringify({ type: 'error', message: String(error && error.stack || error).slice(0, 800) })); } catch {} });`;
   return { source, version };
 }

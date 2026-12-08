@@ -81,8 +81,8 @@ class Session {
 }
 
 export class RendererBridge {
-  constructor({ onMessage, log = () => {}, profile = profileDirectory(), interval = 3000 }) {
-    Object.assign(this, { onMessage, log, profile, interval });
+  constructor({ onMessage, onHealth = () => {}, quietMissingPort = false, log = () => {}, profile = profileDirectory(), interval = 3000 }) {
+    Object.assign(this, { onMessage, onHealth, quietMissingPort, log, profile, interval });
     this.sessions = new Map();
     this.source = rendererSource().source;
     this.health = { state: 'waiting', windows: 0 };
@@ -178,9 +178,12 @@ export class RendererBridge {
         if (!session.contextId) await this.mount(session);
       }
       this.health = { state: this.sessions.size ? 'mounted' : 'waiting', windows: this.sessions.size };
+      this.onHealth(this.health);
     } catch (error) {
-      if (this.health.state !== 'retrying') this.log(`renderer: ${error.message}`);
-      this.health = { state: 'retrying', windows: this.sessions.size, message: error.message };
+      const missingPort = error?.code === 'ENOENT';
+      if (this.health.state !== 'retrying' && !(missingPort && this.quietMissingPort)) this.log(`renderer: ${error.message}`);
+      this.health = { state: 'retrying', windows: this.sessions.size, code: error?.code || '', message: error.message };
+      this.onHealth(this.health);
     } finally {
       this.busy = false;
     }

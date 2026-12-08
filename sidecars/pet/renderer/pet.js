@@ -279,10 +279,12 @@ HAGEMI.boot = async function boot(send, options = {}) {
     item((updateState.phase === 'available' ? ui.update_available_menu : ui.update_menu) || '🐾 Check for updates…', () => { openPanel(); if (updateState.phase === 'idle') send({ type: 'update_check' }); });
     item(ui.hide || 'Hide for 1 hour', () => patch({ hiddenUntil: Date.now() + 3600000 }));
     menu.classList.add('show');
+    overlayHovering = false;
     const width = menu.offsetWidth, height = menu.offsetHeight;
     menu.style.transform = `translate3d(${clamp(px, 6, viewW() - width - 6)}px, ${clamp(py, 6, viewH() - height - 6)}px, 0)`;
+    notifyOverlayState();
   }
-  function closeMenu() { menu.classList.remove('show'); }
+  function closeMenu() { if (!menu.classList.contains('show')) return; menu.classList.remove('show'); notifyOverlayState(); }
   // A closed shadow root hides its insides from the window, so clicks are told apart in two places:
   // the window only sees clicks elsewhere in the app, and the root sees which of her parts was hit.
   listen(window, 'pointerdown', event => { if (!event.composedPath().includes(host)) { closeMenu(); closePanel(); } }, { capture: true });
@@ -402,12 +404,14 @@ HAGEMI.boot = async function boot(send, options = {}) {
       link.textContent = ui[key] || href;
     }
     panel.classList.add('show');
+    overlayHovering = false;
     const width = panel.offsetWidth, height = panel.offsetHeight;
     const left = x + spriteW * 0.5 + width + 10 < viewW() ? x + spriteW * 0.5 : Math.max(8, x - spriteW * 0.5 - width);
     panel.style.transform = `translate3d(${clamp(left, 8, viewW() - width - 8)}px, ${clamp(y - height / 2, 8, Math.max(8, viewH() - height - 8))}px, 0)`;
+    notifyOverlayState();
     send({ type: 'panelOpened' });
   }
-  function closePanel() { panel.classList.remove('show'); }
+  function closePanel() { if (!panel.classList.contains('show')) return; panel.classList.remove('show'); notifyOverlayState(); }
   // Typing in the form must not reach the app's keyboard shortcuts or composer.
   for (const type of ['keydown', 'keyup', 'keypress']) listen(panel, type, event => { event.stopPropagation(); if (event.key === 'Escape') closePanel(); });
 
@@ -538,11 +542,12 @@ HAGEMI.boot = async function boot(send, options = {}) {
   listen(hit, 'pointercancel', endDrag);
   listen(hit, 'contextmenu', event => { event.preventDefault(); openMenu(event.clientX, event.clientY); });
   listen(hit, 'pointerenter', () => {
+    if (options.overlay) return;
     clearTimeout(hoverTimer);
     if (settings.quotaHoverDelayMs === 0) showHud();
     else hoverTimer = setTimeout(showHud, settings.quotaHoverDelayMs);
   });
-  listen(hit, 'pointerleave', () => { clearTimeout(hoverTimer); hideHud(); });
+  listen(hit, 'pointerleave', () => { overlayHovering = false; clearTimeout(hoverTimer); hideHud(); });
   listen(hit, 'pointermove', event => {
     // A slow back-and-forth over her head is a pat.
     if (dragging || !inHead(event.clientY)) return;
@@ -564,8 +569,76 @@ HAGEMI.boot = async function boot(send, options = {}) {
   listen(window, 'keydown', () => { lastKeyAt = performance.now(); }, { passive: true, capture: true });
   listen(window, 'resize', () => { applySize(); settle(); }, { passive: true });
 
+  let overlayVisible = true, overlayFocused = true, overlayHovering = false;
+  let lastOverlayX = null, lastOverlayY = null;
+  function notifyOverlayState() {
+    if (!options.overlay) return;
+    send({
+      type: 'overlay',
+      kind: 'state',
+      popupOpen: menu.classList.contains('show') || panel.classList.contains('show'),
+      needsFocus: panel.classList.contains('show'),
+    });
+  }
+  function pointInRect(el, cx, cy) {
+    if (!el.classList.contains('show')) return false;
+    const r = el.getBoundingClientRect();
+    return cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom;
+  }
+  function overlayPointer(cx, cy, inside) {
+    if (inside) {
+      if (cx !== lastOverlayX || cy !== lastOverlayY) {
+        lastOverlayX = cx;
+        lastOverlayY = cy;
+        pointerX = cx;
+        pointerY = cy;
+        lastPointerAt = performance.now();
+      }
+      updateHitTest({ clientX: cx, clientY: cy });
+    }
+    const overPopup = inside && (pointInRect(menu, cx, cy) || pointInRect(panel, cx, cy) || pointInRect(bubble, cx, cy));
+    let overPet = false;
+    if (inside && stage.style.display !== 'none' && current) {
+      const originX = x - (STAGE.w / 2) * scale, originY = y - (STAGE.h / 2) * scale;
+      overPet = rig.opaqueAt(current, (cx - originX) / scale, (cy - originY) / scale);
+    }
+    if (options.overlay) {
+      const wantHover = overPet && !dragging && !menu.classList.contains('show') && !panel.classList.contains('show');
+      if (wantHover && !overlayHovering) {
+        overlayHovering = true;
+        clearTimeout(hoverTimer);
+        if (settings.quotaHoverDelayMs === 0) showHud();
+        else hoverTimer = setTimeout(showHud, settings.quotaHoverDelayMs);
+      } else if (!wantHover && overlayHovering) {
+        overlayHovering = false;
+        clearTimeout(hoverTimer);
+        hideHud();
+      }
+    }
+    return {
+      interactive: !!(dragging || overPopup || overPet),
+      popupOpen: menu.classList.contains('show') || panel.classList.contains('show'),
+      needsFocus: panel.classList.contains('show'),
+    };
+  }
+  function overlayDismiss() {
+    closeMenu();
+    closePanel();
+  }
+  function overlayPresence(next) {
+    overlayVisible = !!next?.visible;
+    overlayFocused = !!next?.focused;
+    presence();
+  }
+
   // Tell the sidecar when nobody is looking, so she does not spend tokens on an empty room.
-  const presence = () => send({ type: 'presence', visible: !document.hidden, focused: document.hasFocus(), idleMs: Math.round(performance.now() - Math.max(lastPointerAt, lastKeyAt)), language: navigator.language });
+  const presence = () => send({
+    type: 'presence',
+    visible: options.overlay ? overlayVisible : !document.hidden,
+    focused: options.overlay ? overlayFocused : document.hasFocus(),
+    idleMs: Math.round(performance.now() - Math.max(lastPointerAt, lastKeyAt)),
+    language: navigator.language,
+  });
   listen(document, 'visibilitychange', presence);
   listen(window, 'focus', presence);
   listen(window, 'blur', presence);
@@ -585,7 +658,7 @@ HAGEMI.boot = async function boot(send, options = {}) {
   function frame(now) {
     raf = requestAnimationFrame(frame);
     if (!host.isConnected) { dispose(); return; }
-    if (document.hidden || stage.style.display === 'none') { lastFrame = now; return; }
+    if ((options.overlay ? !overlayVisible : document.hidden) || stage.style.display === 'none') { lastFrame = now; return; }
     const lively = animator.busy || dragging || Math.hypot(vx, vy) > 3 || speech || fade < 1;
     const fpsCap = settings.animation === 'saver' ? 20 : settings.animation === 'smooth' || lively ? 60 : 30;
     if (now - lastFrame < 1000 / fpsCap - 2) return;
@@ -768,5 +841,5 @@ HAGEMI.boot = async function boot(send, options = {}) {
   raf = requestAnimationFrame(frame);
   presence();
   send({ type: 'ready' });
-  return { receive, dispose, animator, get position() { return { x, y }; } };
+  return { receive, dispose, animator, overlayPointer, overlayDismiss, overlayPresence, get position() { return { x, y }; } };
 };

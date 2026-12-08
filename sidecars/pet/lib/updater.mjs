@@ -1,9 +1,15 @@
 // Source-only updates from the public upstream. Git does the final fast-forward, so local work
 // and divergent history are never replaced. Nothing is installed by a background check.
 import { execFile } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
+
+function canonical(path) {
+  const resolved = resolve(path);
+  try { return realpathSync(resolved); } catch { return resolved; }
+}
 
 const exec = promisify(execFile);
 export const UPDATE_REPO = 'https://github.com/KCFindstr/hagemi-pet-agy.git';
@@ -21,8 +27,8 @@ export async function runGit(root, args) {
 
 export class Updater {
   constructor({ root, installedRoot, git = runGit, fetchFn = fetch, onChange = () => {}, onInstalled = () => {}, log = () => {} }) {
-    this.root = resolve(root);
-    this.isInstalled = this.root === resolve(installedRoot);
+    this.root = canonical(root);
+    this.isInstalled = this.root === canonical(installedRoot);
     this.git = args => git(this.root, args);
     this.fetch = fetchFn;
     this.onChange = onChange;
@@ -44,7 +50,7 @@ export class Updater {
     try {
       // A copied plugin must not accidentally find a parent checkout and update that instead.
       const top = await this.git(['rev-parse', '--show-toplevel']);
-      if (resolve(top) !== this.root) throw new Error('not the plugin checkout');
+      if (canonical(top) !== this.root) throw new Error('not the plugin checkout');
       const sha = await this.git(['rev-parse', 'HEAD']);
       if (!SHA.test(sha)) throw new Error('invalid local commit');
       const dirty = !!await this.git(['status', '--porcelain', '--untracked-files=all']);

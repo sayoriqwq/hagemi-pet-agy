@@ -7,9 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { Brain, Budget, ModelResolver } from './lib/brain.mjs';
 import { RendererBridge } from './lib/cdp.mjs';
 import { ambientTriggers, chooseState, classifyTurnEnd, festival, isLate, modelFamily, REACTIONS, timeOfDay } from './lib/director.mjs';
+import { DisplayCoordinator } from './lib/display.mjs';
 import { fill, resolveLanguage, UI } from './lib/lines.mjs';
 import { LanguageServer } from './lib/ls-client.mjs';
 import { Monitor } from './lib/monitor.mjs';
+import { OverlayBridge } from './lib/overlay-bridge.mjs';
+import { OverlayHost } from './lib/overlay-host.mjs';
 import { formatDuration, isResetSoon, levelForModel, parseQuota, quotaEvents, quotaRows, summarize } from './lib/quota.mjs';
 import { readArt } from './lib/renderer-source.mjs';
 import { SettingsStore } from './lib/settings.mjs';
@@ -44,7 +47,16 @@ const language = () => resolveLanguage(settings.value.language, appLanguage);
 const ui = () => UI[language()];
 const quotaOptions = () => ({ lowAt: settings.value.quota.lowAt, criticalAt: settings.value.quota.criticalAt, resetSoonMs: settings.value.quota.resetSoonMin * MINUTE });
 
-const bridge = new RendererBridge({ onMessage: onPetMessage, log });
+const overlayHost = new OverlayHost({ cacheDir: join(dataDir, 'overlay-bin'), log });
+const overlayBridge = new OverlayBridge({ onMessage: onPetMessage, log });
+let bridge;
+const cdpBridge = new RendererBridge({
+  onMessage: onPetMessage,
+  onHealth: health => bridge.onCdpHealth(health),
+  quietMissingPort: true,
+  log,
+});
+bridge = new DisplayCoordinator({ cdp: cdpBridge, overlayBridge, overlayHost, log });
 const updater = new Updater({
   root: resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'),
   installedRoot: join(geminiDir, 'config', 'plugins', 'hagemi-pet-agy'),
