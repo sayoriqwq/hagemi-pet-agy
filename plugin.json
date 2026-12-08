@@ -6,8 +6,8 @@
   "version": "0.1.1",
   "logo": "assets/logo.png",
   "author": { "name": "KCFindstr", "url": "https://github.com/KCFindstr" },
-  "homepage": "https://github.com/KCFindstr/hagemi-pet-agy",
-  "repository": { "type": "git", "url": "https://github.com/KCFindstr/hagemi-pet-agy" },
+  "homepage": "https://github.com/sayoriqwq/hagemi-pet-agy",
+  "repository": { "type": "git", "url": "https://github.com/sayoriqwq/hagemi-pet-agy" },
   "license": "MIT (code), CC-BY-NC-SA-4.0 (art)",
   "keywords": ["pet", "desktop-pet", "companion", "gemini", "catgirl", "quota"]
 }

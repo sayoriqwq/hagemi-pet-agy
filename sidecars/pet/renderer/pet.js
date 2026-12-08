@@ -184,9 +184,12 @@ HAGEMI.boot = async function boot(send, options = {}) {
       if (roomRight > width + 12) { left = x + spriteW * 0.46; side = 'right'; } else { left = Math.max(8, x - spriteW * 0.46 - width); side = 'left'; }
       topPx = clamp(y - spriteH * 0.38, 6, viewH() - height - 6);
     }
-    bubble.style.transform = `translate3d(${left}px, ${topPx}px, 0)`;
+    left = Math.round(left);
+    topPx = Math.round(topPx);
+    bubble.style.left = `${left}px`;
+    bubble.style.top = `${topPx}px`;
     bubble.dataset.side = side;
-    bubble.style.setProperty('--tail-x', `${clamp(headX - left, 18, width - 18)}px`);
+    bubble.style.setProperty('--tail-x', `${Math.round(clamp(headX - left, 18, width - 18))}px`);
   }
   function startSpeech(item) {
     const cjk = /[㐀-鿿぀-ヿ]/.test(item.text);
@@ -242,10 +245,11 @@ HAGEMI.boot = async function boot(send, options = {}) {
   }
   function placeHud() {
     const width = hud.offsetWidth, height = hud.offsetHeight;
-    const left = clamp(x - width / 2, 8, viewW() - width - 8);
+    const left = Math.round(clamp(x - width / 2, 8, viewW() - width - 8));
     const below = y + spriteH * 0.52 + 6;
-    const top = below + height < viewH() ? below : clamp(y - spriteH * 0.52 - height - 6, 6, viewH() - height - 6);
-    hud.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+    const top = Math.round(below + height < viewH() ? below : clamp(y - spriteH * 0.52 - height - 6, 6, viewH() - height - 6));
+    hud.style.left = `${left}px`;
+    hud.style.top = `${top}px`;
   }
   let hoverTimer = 0;
   function showHud() { if (hudRows.length && !dragging && !menu.classList.contains('show') && !panel.classList.contains('show')) { renderHud(); hud.classList.add('show'); placeHud(); animator.setMood({ showStash: true }); } }
@@ -281,7 +285,8 @@ HAGEMI.boot = async function boot(send, options = {}) {
     menu.classList.add('show');
     overlayHovering = false;
     const width = menu.offsetWidth, height = menu.offsetHeight;
-    menu.style.transform = `translate3d(${clamp(px, 6, viewW() - width - 6)}px, ${clamp(py, 6, viewH() - height - 6)}px, 0)`;
+    menu.style.left = `${Math.round(clamp(px, 6, viewW() - width - 6))}px`;
+    menu.style.top = `${Math.round(clamp(py, 6, viewH() - height - 6))}px`;
     notifyOverlayState();
   }
   function closeMenu() { if (!menu.classList.contains('show')) return; menu.classList.remove('show'); notifyOverlayState(); }
@@ -407,7 +412,8 @@ HAGEMI.boot = async function boot(send, options = {}) {
     overlayHovering = false;
     const width = panel.offsetWidth, height = panel.offsetHeight;
     const left = x + spriteW * 0.5 + width + 10 < viewW() ? x + spriteW * 0.5 : Math.max(8, x - spriteW * 0.5 - width);
-    panel.style.transform = `translate3d(${clamp(left, 8, viewW() - width - 8)}px, ${clamp(y - height / 2, 8, Math.max(8, viewH() - height - 8))}px, 0)`;
+    panel.style.left = `${Math.round(clamp(left, 8, viewW() - width - 8))}px`;
+    panel.style.top = `${Math.round(clamp(y - height / 2, 8, Math.max(8, viewH() - height - 8)))}px`;
     notifyOverlayState();
     send({ type: 'panelOpened' });
   }

@@ -111,6 +111,7 @@ private final class OverlayController: NSObject, NSApplicationDelegate, WKNaviga
   private var wasMouseInside = false
   private var pointerEvalInFlight = false
   private var lastPressedButtons: Int = 0
+  private var webCrashTimestamps: [Date] = []
 
   init(config: Config) {
     self.config = config
@@ -403,6 +404,24 @@ private final class OverlayController: NSObject, NSApplicationDelegate, WKNaviga
     if let target = lastTarget {
       notifyPresence(visible: isVisible, focused: target.isFrontmost)
     }
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    let now = Date()
+    webCrashTimestamps = webCrashTimestamps.filter { now.timeIntervalSince($0) < 60 } + [now]
+    webReady = false
+    pointerEvalInFlight = false
+    lastPresenceVisible = nil
+    lastPresenceFocused = nil
+    popupOpen = false
+    applyFocusPolicy(needsFocus: false)
+    panel.ignoresMouseEvents = true
+    guard webCrashTimestamps.count <= 3 else {
+      fputs("hagemi-overlay: WebContent terminated \(webCrashTimestamps.count) times within 60s; stopping reload\n", stderr)
+      return
+    }
+    fputs("hagemi-overlay: WebContent terminated; reloading\n", stderr)
+    webView.load(URLRequest(url: config.url))
   }
 
   func webView(

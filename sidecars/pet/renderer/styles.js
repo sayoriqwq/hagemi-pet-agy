@@ -33,7 +33,7 @@ HAGEMI.css = `
 .row { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .label { color: #c3b6ee; flex: 0 0 auto; }
 .value { margin-left: auto; font-variant-numeric: tabular-nums; }
-.meter { flex: 1 1 42px; min-width: 42px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+.meter { flex: 1 1 54px; min-width: 54px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
 .fill { display: block; height: 100%; border-radius: 3px; background: #fbbf24; }
 .fill[data-tone="warn"] { background: #fb923c; }
 .fill[data-tone="bad"] { background: #f43f5e; }
@@ -50,7 +50,7 @@ HAGEMI.css = `
 .divider { height: 1px; margin: 4px 6px; background: #e9e3fb; }
 
 .panel {
-  position: fixed; left: 0; top: 0; width: 292px; max-height: min(78vh, 620px); overflow: auto; padding: 10px 13px 13px; display: none;
+  position: fixed; left: 0; top: 0; width: 328px; max-height: min(78vh, 620px); overflow: auto; padding: 10px 13px 13px; display: none;
   background: #fffdfb; color: #2a1b3d; border: 1px solid #c4b5fd; border-radius: 13px; box-shadow: 0 12px 36px rgba(46, 24, 104, 0.34);
   font: 500 12.5px/1.35 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif; pointer-events: auto;
 }
@@ -62,11 +62,11 @@ HAGEMI.css = `
 .field { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 0; }
 .field > span { flex: 1 1 auto; }
 .field select, .field input[type="number"], .field textarea {
-  font: inherit; color: inherit; background: #faf8ff; border: 1px solid #d9cffb; border-radius: 7px; padding: 3px 6px; max-width: 148px;
+  font: inherit; color: inherit; background: #faf8ff; border: 1px solid #d9cffb; border-radius: 7px; padding: 3px 6px; max-width: 176px;
 }
 .field input[type="number"] { width: 70px; }
 .field input[type="checkbox"] { accent-color: #8b5cf6; width: 15px; height: 15px; }
-.field textarea { width: 148px; resize: vertical; }
+.field textarea { width: 176px; resize: vertical; }
 .panel-note { color: #6b5b95; }
 .panel-note + .panel-note { margin-top: 5px; }
 .panel-link { color: #7c3aed; margin-right: 12px; }

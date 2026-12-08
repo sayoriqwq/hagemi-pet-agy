@@ -2,7 +2,10 @@
 // the host through the environment; outside a sidecar (npm run dev) they are discovered from the
 // running process. The token stays in memory and is never logged, stored or sent to a page.
 import { execFile } from 'node:child_process';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
@@ -34,8 +37,73 @@ function post(host, port, csrf, method, body, timeoutMs) {
   });
 }
 
+export function defaultDaemonDir(env = process.env, home = homedir()) {
+  const geminiDir = env.ANTIGRAVITY_GEMINI_DIR || join(home, '.gemini');
+  const appDataDir = resolve(geminiDir, env.ANTIGRAVITY_APP_DATA_DIR || 'antigravity');
+  return join(appDataDir, 'daemon');
+}
+
+export function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+// Antigravity 2.34+ writes the local server pid, port and CSRF token to daemon/hub_<port>.json
+// instead of passing --csrf_token on the command line. Ignore stale files whose pid is gone.
+export function readDaemonHubs(daemonDir = defaultDaemonDir(), pidAlive = isPidAlive) {
+  let names;
+  try { names = readdirSync(daemonDir); } catch { return []; }
+  const hubs = [];
+  for (const name of names) {
+    if (!name.startsWith('hub_') || !name.endsWith('.json')) continue;
+    const file = join(daemonDir, name);
+    try {
+      const data = JSON.parse(readFileSync(file, 'utf8'));
+      const pid = Number(data?.pid);
+      const csrf = typeof data?.csrfToken === 'string' ? data.csrfToken : '';
+      if (!pidAlive(pid) || !csrf) continue;
+      const httpPort = Number.isInteger(data?.httpPort) && data.httpPort > 0 ? data.httpPort : null;
+      const httpsPort = Number.isInteger(data?.httpsPort) && data.httpsPort > 0 ? data.httpsPort : null;
+      const mtimeMs = statSync(file).mtimeMs || 0;
+      hubs.push({ pid, csrf, httpPort, httpsPort, mtimeMs });
+    } catch { /* Ignore unreadable or partial daemon files. */ }
+  }
+  hubs.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return hubs;
+}
+
+async function listeningPorts(platform, pid) {
+  const listing = platform === 'win32'
+    ? (await exec('netstat.exe', ['-ano', '-p', 'tcp'], { windowsHide: true, timeout: 5000, maxBuffer: 1 << 22 })).stdout
+    : (await exec('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'], { timeout: 5000 })).stdout;
+  return platform === 'win32'
+    ? [...listing.matchAll(/TCP\s+127\.0\.0\.1:(\d+)\s+\S+\s+\S+\s+(\d+)/g)].filter(m => Number(m[2]) === pid).map(m => Number(m[1]))
+    : [...listing.matchAll(/:(\d+)\s*$/gm)].map(m => Number(m[1]));
+}
+
+async function probePorts(ports, csrf) {
+  for (const port of new Set(ports.filter(p => Number.isInteger(p) && p > 0))) {
+    try {
+      await post('127.0.0.1', port, csrf, 'GetStatus', {}, 2500);
+      return { host: '127.0.0.1', port, csrf };
+    } catch { /* The TLS and extension ports reject this; keep looking. */ }
+  }
+  return null;
+}
+
 async function discover() {
   const platform = process.platform;
+  for (const hub of readDaemonHubs()) {
+    const candidates = hub.httpPort ? [hub.httpPort] : await listeningPorts(platform, hub.pid).catch(() => []);
+    const found = await probePorts(candidates, hub.csrf);
+    if (found) return found;
+  }
+
   let rows = [];
   if (platform === 'win32') {
     const script = "Get-CimInstance Win32_Process -Filter \"Name='language_server.exe'\" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress";
@@ -49,18 +117,8 @@ async function discover() {
   if (!row) throw new Error('Antigravity is not running');
   const csrf = row.command.match(/--csrf_token(?:=|\s+)"?([^\s"]+)/)?.[1];
   if (!csrf) throw new Error('Language server exposes no CSRF token');
-  const listing = platform === 'win32'
-    ? (await exec('netstat.exe', ['-ano', '-p', 'tcp'], { windowsHide: true, timeout: 5000, maxBuffer: 1 << 22 })).stdout
-    : (await exec('lsof', ['-nP', '-a', '-p', String(row.pid), '-iTCP', '-sTCP:LISTEN', '-Fn'], { timeout: 5000 })).stdout;
-  const ports = platform === 'win32'
-    ? [...listing.matchAll(/TCP\s+127\.0\.0\.1:(\d+)\s+\S+\s+\S+\s+(\d+)/g)].filter(m => Number(m[2]) === row.pid).map(m => Number(m[1]))
-    : [...listing.matchAll(/:(\d+)\s*$/gm)].map(m => Number(m[1]));
-  for (const port of new Set(ports)) {
-    try {
-      await post('127.0.0.1', port, csrf, 'GetStatus', {}, 2500);
-      return { host: '127.0.0.1', port, csrf };
-    } catch { /* The TLS and extension ports reject this; keep looking. */ }
-  }
+  const found = await probePorts(await listeningPorts(platform, row.pid), csrf);
+  if (found) return found;
   throw new Error('Language server port not found');
 }
 

@@ -12,10 +12,23 @@ function canonical(path) {
 }
 
 const exec = promisify(execFile);
-export const UPDATE_REPO = 'https://github.com/KCFindstr/hagemi-pet-agy.git';
-const API = 'https://api.github.com/repos/KCFindstr/hagemi-pet-agy';
+export const UPDATE_REPO = 'https://github.com/sayoriqwq/hagemi-pet-agy.git';
+const API = 'https://api.github.com/repos/sayoriqwq/hagemi-pet-agy';
 const SHA = /^[a-f0-9]{40}$/;
 export const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const TLS_ERROR_CODES = new Set([
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'CERT_HAS_EXPIRED',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+]);
+
+function isTlsError(error) {
+  const code = error?.cause?.code || error?.code || '';
+  return TLS_ERROR_CODES.has(code) || /unable to verify|self[- ]signed certificate/i.test(String(error?.cause?.message || error?.message || ''));
+}
 
 export async function runGit(root, args) {
   const { stdout } = await exec('git', ['-C', root, ...args], {
@@ -78,23 +91,49 @@ export class Updater {
     return this.pending;
   }
 
+  async latestShaViaGit() {
+    const out = await this.git(['ls-remote', UPDATE_REPO, 'refs/heads/main']);
+    const sha = out.split(/\s+/)[0] || '';
+    if (!SHA.test(sha)) throw new Error('network');
+    return sha;
+  }
+
   async checkNow() {
     this.publish({ phase: 'checking' });
     try {
       const local = await this.local();
-      const latest = await this.json(`${API}/commits/main`);
-      if (!SHA.test(latest.sha)) throw new Error('network');
+      let latestSha = '';
+      let viaGit = false;
+      try {
+        const latest = await this.json(`${API}/commits/main`);
+        latestSha = latest?.sha || '';
+      } catch (error) {
+        if (!isTlsError(error)) throw error;
+        latestSha = await this.latestShaViaGit();
+        viaGit = true;
+      }
+      if (!SHA.test(latestSha)) throw new Error('network');
       let phase = local.currentSha ? 'available' : 'manual';
-      if (local.currentSha === latest.sha) phase = 'current';
+      if (local.currentSha === latestSha) phase = 'current';
       else if (local.currentSha) {
-        // A different hash could also be a newer local commit or a separate branch.
-        const comparison = await this.json(`${API}/compare/${local.currentSha}...${latest.sha}`);
-        if (comparison.status === 'behind' || comparison.status === 'identical') phase = 'current';
-        else if (comparison.status === 'diverged') { local.canInstall = false; local.reason = 'diverged'; }
-        else if (comparison.status !== 'ahead') throw new Error('network');
+        if (viaGit) {
+          // Git uses the OS certificate store when Node's bundled CA store rejects a local proxy CA.
+          try {
+            await this.git(['merge-base', '--is-ancestor', latestSha, 'HEAD']);
+            phase = 'current';
+          } catch {
+            phase = 'available';
+          }
+        } else {
+          // A different hash could also be a newer local commit or a separate branch.
+          const comparison = await this.json(`${API}/compare/${local.currentSha}...${latestSha}`);
+          if (comparison.status === 'behind' || comparison.status === 'identical') phase = 'current';
+          else if (comparison.status === 'diverged') { local.canInstall = false; local.reason = 'diverged'; }
+          else if (comparison.status !== 'ahead') throw new Error('network');
+        }
       }
       this.checkedAt = Date.now();
-      return this.publish({ ...local, phase, latestSha: latest.sha });
+      return this.publish({ ...local, phase, latestSha });
     } catch (error) {
       this.log(`update check: ${error.message}`);
       return this.publish({ phase: 'error', reason: error.message === 'rate_limited' ? 'rate_limited' : 'network', canInstall: false });

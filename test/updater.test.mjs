@@ -155,6 +155,30 @@ test('a commit made after checking cannot be reset to upstream', async t => {
   assert.equal(f.restarted, 0);
 });
 
+test('TLS certificate errors fall back to git ls-remote', async () => {
+  const latest = sha('c');
+  const tlsErr = new TypeError('fetch failed', { cause: Object.assign(new Error('unable to verify the first certificate'), { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' }) });
+  const { updater, calls } = fake({
+    latest,
+    fetchFn: async () => { throw tlsErr; },
+    gitFn: async (_path, args) => {
+      if (args[0] === 'rev-parse') return args[1] === '--show-toplevel' ? join(tmpdir(), 'hagemi-updater-unit') : sha('a');
+      if (args[0] === 'status') return '';
+      if (args[0] === 'ls-remote') {
+        assert.equal(args[1], UPDATE_REPO);
+        return `${latest}\trefs/heads/main`;
+      }
+      if (args[0] === 'merge-base') throw new Error('not ancestor');
+      return '';
+    },
+  });
+  const state = await updater.check();
+  assert.equal(state.phase, 'available');
+  assert.equal(state.latestSha, latest);
+  assert.equal(state.canInstall, true);
+  assert.ok(calls.some(a => a[0] === 'ls-remote'));
+});
+
 test('failed fetching leaves the installed revision intact', async t => {
   const f = fixture(t);
   await f.updater.check();
